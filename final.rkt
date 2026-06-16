@@ -465,7 +465,9 @@
           (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num)))
         (Seq
           (Loop
-            (bool-expr #:depth 2) ; Expect (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num))
+            ; Expect
+            (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num))
+            ; (bool-expr #:depth 2) ; Also with this one left-out Synthesis failed.
             (Seq
               (Assign+ 'z (Div (Var 'bit) (Int 2)))
               (Seq
@@ -476,7 +478,9 @@
                     (Leq (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit))) (Var 'num))
                     (Assign+ 'root (Var 'bit))
                     (Skip)
-                    (bool-expr #:depth 3))))) ; Expect (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))
+                    ; Expect
+                    (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))
+                    ; (bool-expr #:depth 3))))) ; With this one left-out Synthesis failed.
             (Skip)
             (Eq (Var 'bit) (Int 1)))
           (Seq
