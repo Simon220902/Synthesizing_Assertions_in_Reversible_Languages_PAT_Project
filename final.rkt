@@ -506,7 +506,7 @@
   (define (make-example res)
     (cons (State (* res res) 0 0 0) res))
   (define examples
-    (list (make-example 1) (make-example 2) (make-example 3)))
+    (list (make-example 1) (make-example 2) (make-example 3) (make-example 4)))
   ;; 2. Recursive helper to apply assertions across the list
   (define (assert-all-examples ex-list)
     (cond
@@ -514,9 +514,9 @@
       [else
        (let* ([ex (car ex-list)]
               [in-st (car ex)]
-              [expected-x2 (cdr ex)]
+              [expected-root (cdr ex)]
               [out-st (exec root-program in-st)])
-         (assert (= (State-root out-st) expected-x2))
+         (assert (= (State-root out-st) expected-root))
          (assert-all-examples (cdr ex-list)))])) ; Tail recursion
   ;; 3. Run synthesis
   (define sol
