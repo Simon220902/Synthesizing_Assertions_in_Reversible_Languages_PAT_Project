@@ -3,6 +3,7 @@
 (require rosette/lib/match)
 (require rosette/lib/synthax)
 (require racket/sandbox)
+; (require (only-in racket/base sqrt)) ; needed for an assertion in the naive/reference try for root
 
 (define (get ignore1 ignore2) (print "!!! GET NOT IMPLEMENTED YET !!!"))
 (define (set ignore1 ignore2) (print "!!! SET NOT IMPLEMENTED YET !!!"))
@@ -490,21 +491,19 @@
   (define-symbolic num root z bit integer?)
   
   ; NAIVE (Doesn't end up actually running the loop)
-  ; RESULTED IN:  (Eq (Var 'i) (Var 'n)) (SKIP ENTIRE LOOP)
+  ; RESULTED IN:  Synthesis failed
   ; (define sol
   ;   (time
   ;   (synthesize
-  ;   #:forall (list n i x1 x2)
+  ;   #:forall (list num root z bit)
   ;   #:guarantee (begin
-  ;                 (define st (State n i x1 x2))
-  ;                 ; (assume (and (> n 2) (= i n) (= x1 1) (= x2 1))) ; WITH THIS WE UNSURPRISINGLY GET: (Eq (Var 'n) (Var 'i))
-  ;                 ; (assume (and (> n 2) (= x1 1) (= x2 1))) ; WITH THIS WE GET: (Eq (Var 'x2) (Var 'x1))
-  ;                 ; (assume (and (> n 2) (= x1 1))) ; WITH THIS IT FAILS
-  ;                 (exec fibonacci st))))
-  ;   )
+  ;                 (define st (State num root z bit))
+  ;                 (assume (and (>= num 1) (= root 0) (= z 0) (= bit 0))) ; With this it fails
+  ;                 (define st_out  (exec root-program st))
+  ;                 ; (assert (= (get st_out 'num) (floor (sqrt num)))))))) ; even adding this it still fails
   
   ; Examples guided
-  ; RESULTED IN:
+  ; RESULTED IN: Synthesis failed
   ; Define a few concrete test cases: (List of (Input-State . Expected-x1))
   ; 1. Define your concrete test cases
   (define (make-example res)
@@ -529,6 +528,7 @@
       #:forall '() ; No symbolic variables to universally quantify
       #:guarantee (assert-all-examples examples))))
   
+  ; I HAVEN'T UPDATED THIS ONE!
   ; NON-TRIVIALITY/PROGRESS CONSTRAINT
   ; RESULTED IN: (Eq (Var 'x2) (Var 'x1))
   ; (define sol
@@ -549,7 +549,8 @@
   ;                 ;; Run the full execution cleanly
   ;                 (exec fibonacci st)))))
 
-  ; SYMBOLIC WITH TARGET IMPLEMETATION
+  ; I ALSO HAVEN'T UPDATED THIS ONE...
+  ; SYMBOLIC WITH TARGET IMPLEMETATION 
   ; RESULTED IN: "call-with-deep-time-limit: out of time"
   ; (define (target-fib n)
   ;   (if (<= n 2)
@@ -620,10 +621,12 @@
   
   (define (verify-reversibility)
     (define result
-      (verify (begin
-                  (define st (State num root z bit))
-                  (assume (and (= bit 0)))
-                  (exec root-correct st))))
+      ; (with-deep-time-limit 900 ; Gets Unknown result (in "cpu time: 34 real time: 33535 gc time: 2")
+        (time
+          (verify (begin
+                    (define st (State num root z bit))
+                    (assume (and (= bit 0)))
+                    (exec root-correct st))))) ;)
     (cond
       [(sat? result)
       (define num-val (evaluate num result))
