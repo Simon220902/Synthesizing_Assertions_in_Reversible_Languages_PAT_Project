@@ -3,7 +3,7 @@
 (require rosette/lib/match)
 (require rosette/lib/synthax)
 (require racket/sandbox)
-; (require (only-in racket/base sqrt)) ; needed for an assertion in the naive/reference try for root
+(require (only-in racket/base sqrt)) ; needed for reference implementation
 
 (define (get ignore1 ignore2) (print "!!! GET NOT IMPLEMENTED YET !!!"))
 (define (set ignore1 ignore2) (print "!!! SET NOT IMPLEMENTED YET !!!"))
@@ -91,7 +91,8 @@
 (struct Swap (x y) #:transparent)
 (struct Assign+ (x e) #:transparent)
 (struct Assign- (x e) #:transparent)
-; (struct Assign^ (x e) #:transparent) ; rosette/safe doesn't have xor for arbitrary precision integers
+; rosette/safe doesn't have xor for arbitrary precision integers
+; (struct Assign^ (x e) #:transparent)
 (struct IfFi (c1 s1 s2 c2) #:transparent)
 (struct Loop (from_c do_s loop_s until_c) #:transparent)
 
@@ -143,83 +144,26 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Synthesis experiments
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(define run_all_experiments #f)
-
-;;----------------------------------------------
-;; Trivial Conditional
-;;----------------------------------------------
-(define run_trivial_conditional #f)
-(when (or run_all_experiments run_trivial_conditional)
-  (printf "----------------------------------------------\n")
-  (printf " Synthesizing Trivial Conditional\n")
-  (printf "----------------------------------------------\n")
-  ; Defining state
-  (struct State (a b) #:transparent)
-  (define (get1 st x)
-    (match x
-      ['a (State-a st)]
-      ['b (State-b st)]))
-  (define (set1 st x v)
-    (match x
-      ['a (State v (State-b st))]
-      ['b (State (State-a st) v)]))
-  (set! get get1)
-  (set! set set1)
-  ; Synthesizing
-  (define-grammar (bool-expr)
-    [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
-                      ((compop) (int-expr) (int-expr)))]
-    [int-expr  (choose (Var 'a) (Var 'b)
-                      (Int (?? integer?))
-                      ((intop) (int-expr) (int-expr)))]
-    [boolop (choose And Or)]
-    [compop (choose Eq Neq Lth Gth Leq Geq)]
-    [intop  (choose Add Minus Mul Div Mod)])
-  
-  (define trivial_conditional
-    (IfFi (Eq (Var 'a) (Var 'b))
-          (Skip)
-          (Skip)
-          (bool-expr #:depth 1))) ; Expect: (Eq (Var 'a) (Var 'b))))
-
-  (define-symbolic a b integer?)
-  (define (check-prog prog a b)
-    (define st (State a b))
-    (exec prog st))
-
-  (define sol
-    (time
-    (synthesize
-    #:forall (list a b)
-    #:guarantee (check-prog trivial_conditional a b)))
-    )
+(define (print_result program sol)
   (if (sat? sol)
       (begin
         (printf "Synthesis successful!\n")
-        (define finalized-prog (evaluate trivial_conditional sol))
+        (define finalized-prog (evaluate program sol))
         (pretty-print finalized-prog))
       (printf "Synthesis failed.\n"))
   (clear-vc!))
 
+
+(define run_all_experiments #f)
 ;;----------------------------------------------
 ;; Simple Conditional
 ;;----------------------------------------------
-(define run_simple_conditional #t)
+(define run_simple_conditional #f)
 (when (or run_all_experiments run_simple_conditional)
   (printf "----------------------------------------------\n")
   (printf " Synthesizing Simple Conditional\n")
   (printf "----------------------------------------------\n")
   ; Program
-  ;   // Assume x and y are positive and diff=0
-  ; procedure absolute_difference
-  ;     if x >= y then
-  ;         diff += x
-  ;         diff -= y
-  ;     else
-  ;         diff += y
-  ;         diff -= x
-  ;     fi x > diff
   (define program
     (IfFi (Geq (Var 'x) (Var 'y))
           (Seq
@@ -254,25 +198,151 @@
     [boolop (choose And Or)]
     [compop (choose Eq Neq Lth Gth Leq Geq)]
     [intop  (choose Add Minus Mul Div Mod)])
-
+  
   (define-symbolic x y diff integer?)
-  (define (check-prog prog x y diff)
-    (define st (State x y diff))
-    (exec prog st))
-  (define sol
-    (time
-    (synthesize
-    #:forall (list x y diff)
-    #:guarantee (begin
-                  ;(assume (and (> x 0) (> y 0) (= diff 0)))
-                  (check-prog program x y diff)))))
-  (if (sat? sol)
-      (begin
-        (printf "Synthesis successful!\n")
-        (define finalized-prog (evaluate program sol))
-        (pretty-print finalized-prog))
-      (printf "Synthesis failed.\n"))
-  (clear-vc!))
+  ; Synthesizing without assumptions
+  (begin
+    (printf "* Synthesizing Without Assumption *\n")
+    (define sol
+      (time
+      (synthesize
+      #:forall (list x y diff)
+      #:guarantee (begin
+                    (define st (State x y diff))
+                    (exec program st)))))
+    (print_result program sol))
+  ; Synthesizing with assumptions
+  (begin
+    (printf "\n* Synthesizing With Assumption (x > 0 /\\ y > 0 /\\ diff = 0) *\n")
+    (define sol_
+      (time
+      (synthesize
+      #:forall (list x y diff)
+      #:guarantee (begin
+                    (assume (and (> x 0) (> y 0) (= diff 0)))
+                    (define st (State x y diff))
+                    (exec program st)))))
+    (print_result program sol_)))
+
+;;----------------------------------------------
+;; Simple Loop (Free Fall)
+;;----------------------------------------------
+(define run_simple_loop #f)
+(when (or run_all_experiments run_simple_loop)
+  (printf "----------------------------------------------\n")
+  (printf " Simple Loop (Free Fall)\n")
+  (printf "----------------------------------------------\n")
+  (define program
+    (Loop
+      (bool-expr #:depth 1) ;Expect: (Eq (Var 't) (Int 0))
+      (Skip)
+      (Seq
+        (Assign+ 'v (Int 10))
+        (Seq
+          (Assign+ 'h (Minus (Div (Int 10) (Int 2)) (Var 'v)))
+          (Assign+ 't (Int 1))))
+      (Eq (Var 't) (Var 'tend))))
+  
+  ; Defining state
+  (struct State (t v h tend) #:transparent)
+  (define (get_ st x)
+    (match x
+      ['t    (State-t st)]
+      ['v    (State-v st)]
+      ['h    (State-h st)]
+      ['tend (State-tend st)]))
+  (define (set_ st x v)
+    (match x
+      ['t    (State  v           (State-v st) (State-h st) (State-tend st))]
+      ['v    (State (State-t st)  v           (State-h st) (State-tend st))]
+      ['h    (State (State-t st) (State-v st)  v           (State-tend st))]
+      ['tend (State (State-t st) (State-v st) (State-h st)  v)]))
+  (set! get get_)
+  (set! set set_)
+
+  ; Defining the grammar 
+  (define-grammar (bool-expr)
+    [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
+                      ((compop) (int-expr) (int-expr)))]
+    [int-expr  (choose (Var 't) (Var 'v) (Var 'h) (Var 'tend)
+                      (Int (?? integer?))
+                      ((intop) (int-expr) (int-expr)))]
+    [boolop (choose And Or)]
+    [compop (choose Eq Neq Lth Gth Leq Geq)]
+    [intop  (choose Add Minus Mul Div Mod)])
+  
+  (define-symbolic t v h tend integer?)
+  ; Synthesizing without assumptions
+  (begin
+    (printf "* Synthesizing Without Assumption *\n")
+    (define sol
+      (time
+      (synthesize
+      #:forall (list t v h tend)
+      #:guarantee (begin
+                    (define st (State t v h tend))
+                    (exec program st)))))
+    (print_result program sol))
+  ; Synthesizing with assumptions
+  (begin
+    (printf "\n* Synthesizing With Assumption (t = 0) (i.e. with the original assertion) *\n")
+    (define sol_
+      (time
+      (synthesize
+      #:forall (list t v h tend)
+      #:guarantee (begin
+                    (assume (= t 0))
+                    (define st (State t v h tend))
+                    (exec program st)))))
+    (print_result program sol_))
+  ; Synthesizing from examples
+  (define (assert-all-examples ex-list)
+    (cond
+      [(null? ex-list) (void)] ; Base case: nothing left to assert
+      [else
+      (let* ([ex (car ex-list)]
+              [in-st (car ex)]
+              [expected-h (cdr ex)]
+              [out-st (exec program in-st)])
+        (assert (= (State-h out-st) expected-h))
+        (assert-all-examples (cdr ex-list)))])) ; Tail recursion
+  (begin
+    (printf "\n* Synthesizing From 1 Example *\n")
+    (define examples
+      (list
+        (cons (State 0 3  10 1)  2)))
+    (define sol__
+      (time
+      (synthesize
+        #:forall '()
+        #:guarantee (assert-all-examples examples))))
+    (print_result program sol__))
+  
+  (begin
+    (printf "\n* Synthesizing From 2 Examples *\n")
+    (define examples_
+      (list
+        (cons (State 0 3  10 1)  2)
+        (cons (State 0 0 150 5) 25)))
+    (define sol___
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples examples_))))
+    (print_result program sol___))
+  (begin
+    (printf "\n* Synthesizing From 3 Examples *\n")
+    (define examples__
+      (list
+        (cons (State 0 3  10 1)   2)
+        (cons (State 0 0 150 5)  25)
+        (cons (State 0 0 176 3) 131)))
+    (define sol____
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples examples__))))
+    (print_result program sol____)))
 
 ;;----------------------------------------------
 ;; Fibonacci
@@ -282,6 +352,18 @@
   (printf "----------------------------------------------\n")
   (printf " Synthesizing Fibonacci\n")
   (printf "----------------------------------------------\n")
+  ; Program
+  (define program
+    (Loop
+      (bool-expr #:depth 1) ; Expect (Eq (Var 'i) (Var 'n))
+      (Seq
+        (Assign+ 'x1 (Var 'x2))
+        (Seq
+          (Swap 'x1 'x2)
+          (Assign- 'i (Int 1))))
+      (Skip)
+      (Eq (Var 'i) (Int 2))))
+  
   ; Defining state
   (struct State (n i x1 x2) #:transparent)
   (define (get_ st x)
@@ -298,7 +380,8 @@
       ['x2 (State (State-n st) (State-i st) (State-x1 st)  v)]))
   (set! get get_)
   (set! set set_)
-  ; Synthesizing
+
+  ; Defining the grammar 
   (define-grammar (bool-expr)
     [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
                       ((compop) (int-expr) (int-expr)))]
@@ -309,55 +392,55 @@
     [compop (choose Eq Neq Lth Gth Leq Geq)]
     [intop  (choose Add Minus Mul Div Mod)])
   
-  ; Fibonacci program
-  ; // Variables: n i x1 x2
-  ; // Where we assume n>2, i=n, x1=1, and x2=1
-  ; from i = n
-  ; do
-  ; x1 += x2
-  ; x1 <=> x2
-  ; i -= 1
-  ; until i = 2
-  ; (struct Loop (from_c do_s loop_s until_c))
-
-  (define fibonacci
-    (Loop
-      (bool-expr #:depth 1) ; Expect (Eq (Var 'i) (Var 'n))
-      (Seq
-        (Assign+ 'x1 (Var 'x2))
-        (Seq
-          (Swap 'x1 'x2)
-          (Assign- 'i (Int 1))))
-      (Skip)
-      (Eq (Var 'i) (Int 2))))
-
   (define-symbolic n i x1 x2 integer?)
   
-  ; NAIVE (Doesn't end up actually running the loop)
-  ; RESULTED IN:  (Eq (Var 'i) (Var 'n)) (SKIP ENTIRE LOOP)
-  ; (define sol
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list n i x1 x2)
-  ;   #:guarantee (begin
-  ;                 (define st (State n i x1 x2))
-  ;                 ; (assume (and (> n 2) (= i n) (= x1 1) (= x2 1))) ; WITH THIS WE UNSURPRISINGLY GET: (Eq (Var 'n) (Var 'i))
-  ;                 ; (assume (and (> n 2) (= x1 1) (= x2 1))) ; WITH THIS WE GET: (Eq (Var 'x2) (Var 'x1))
-  ;                 ; (assume (and (> n 2) (= x1 1))) ; WITH THIS IT FAILS
-  ;                 (exec fibonacci st))))
-  ;   )
-  
-  ; Examples guided
-  ; ; RESULTED IN: Geq (Int 1) (Var 'x2)) 
-  ; ; Define a few concrete test cases: (List of (Input-State . Expected-x1))
-  ; ; 1. Define your concrete test cases
-  (define examples
-    (list
-     (cons (State 3 3 1 1) 2)   ; fib(3) = 2
-     (cons (State 4 4 1 1) 3)   ; fib(4) = 3
-     (cons (State 5 5 1 1) 5))) ; fib(5) = 5
-     ; (cons (State 6 6 1 1) 8))) ; fib(6) = 8 ; WITH THIS EXAMPLE WE GET: (Leq (Var 'x2) (Var 'x1))
-  ;; 2. Recursive helper to apply assertions across the list
+  ; Synthesizing without assumptions
+  (begin
+    (printf "* Synthesizing Without Assumption *\n")
+
+    (define sol
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (exec program st)))))
+    (print_result program sol))
+  ; Synthesizing with assumptions
+  (begin
+    (printf "\n* Synthesizing With 1 Assumption (n > 2) *\n")
+    (define sol_
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (assume (and (> n 2)))
+                    (exec program st)))))
+    (print_result program sol_))
+  (begin
+    (printf "\n* Synthesizing With 3 Assumptions (n > 2 /\\ x1 = 1 /\\ x2 = 1) *\n")
+    (define sol__
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (assume (and (> n 2) (= x1 1) (= x2 1)))
+                    (exec program st)))))
+    (print_result program sol__))
+  (begin
+    (printf "\n* Synthesizing With 4 Assumptions (n > 2 /\\ x1 = 1 /\\ x2 = 1 /\\ i = n) (i.e. with the original assertion)  *\n")
+    (define sol___
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (assume (and (> n 2) (= x1 1) (= x2 1) (= i n)))
+                    (exec program st)))))
+    (print_result program sol___))
+  ; Synthesizing from examples
   (define (assert-all-examples ex-list)
     (cond
       [(null? ex-list) (void)] ; Base case: nothing left to assert
@@ -365,111 +448,130 @@
        (let* ([ex (car ex-list)]
               [in-st (car ex)]
               [expected-x2 (cdr ex)]
-              [out-st (exec fibonacci in-st)])
+              [out-st (exec program in-st)])
          (assert (= (State-x2 out-st) expected-x2))
          (assert-all-examples (cdr ex-list)))])) ; Tail recursion
-  ;; 3. Run synthesis
-  (define sol
-    (time
-     (synthesize
-      #:forall '() ; No symbolic variables to universally quantify
-      #:guarantee (assert-all-examples examples))))
-  
-  ; NON-TRIVIALITY/PROGRESS CONSTRAINT
-  ; RESULTED IN: (Eq (Var 'x2) (Var 'x1))
-  ; (define sol
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list n i x1 x2)
-  ;   #:guarantee (begin
-  ;                 (assume (and (> n 3) (= i n) (= x1 1) (= x2 1))) ; n > 3 forces multi-step
-                  
-  ;                 (define st (State n i x1 x2))
-  ;                 ;; Execute just the loop body once to see what the state looks like
-  ;                 (define st-after-one (exec (Loop-do_s fibonacci) st))
-                  
-  ;                 ;; NON-TRIVIALITY: The synthesized guard MUST be false after 1 step
-  ;                 ;; This prevents the solver from using (Geq (Var 'n) (Var 'n))
-  ;                 (assert (not (eval-boolexpr (Loop-until_c fibonacci) st-after-one)))
-
-  ;                 ;; Run the full execution cleanly
-  ;                 (exec fibonacci st)))))
-
-  ; SYMBOLIC WITH TARGET IMPLEMETATION
-  ; RESULTED IN: "call-with-deep-time-limit: out of time"
+  (begin
+    (printf "\n* Synthesizing From 1 Example *\n")
+    (define examples
+      (list
+        (cons (State 3 3 1 1) 2))) ; fib(3) = 2
+    (define sol____
+      (time
+      (synthesize
+        #:forall '()
+        #:guarantee (assert-all-examples examples))))
+    (print_result program sol____))
+  (begin
+    (printf "\n* Synthesizing From 2 Examples *\n")
+    (define examples_
+      (list
+        (cons (State 3 3 1 1) 2)   ; fib(3) = 2
+        (cons (State 4 4 1 1) 3))) ; fib(4) = 3
+    (define sol_____
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples examples_))))
+    (print_result program sol_____))
+  (begin
+    (printf "\n* Synthesizing From 3 Examples *\n")
+    (define examples__
+      (list
+        (cons (State 3 3 1 1) 2)   ; fib(3) = 2
+        (cons (State 4 4 1 1) 3)   ; fib(4) = 3
+        (cons (State 5 5 1 1) 5))) ; fib(5) = 5
+    (define sol______
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples examples__))))
+    (print_result program sol______))
+  ; Synthesizing from reference implementation
+  ; I STILL HAVE TO RUN THIS, BUT THEY SEEM TO TIME OUT!!!
   ; (define (target-fib n)
   ;   (if (<= n 2)
   ;       1
   ;       (+ (target-fib (- n 1)) (target-fib (- n 2)))))
-  ; (define sol
-  ;   (with-deep-time-limit 900 ; Run for 15 minutes
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list n i x1 x2)
-  ;   #:guarantee (begin
-  ;                 (define st (State n i x1 x2))
-  ;                 ;; 1. Bound n so it fits within MAX_ITERATIONS unrolling depth
-  ;                 (assume (and (> n 2) (<= n MAX_ITERATIONS) (= i n) (= x1 1) (= x2 1)))
-                  
-  ;                 ;; 2. Run the program to get the final state
-  ;                 (define final-st (exec fibonacci st))
-                  
-  ;                 ;; 3. ASSERT DATA CORRECTNESS, NOT CONTROL FLOW
-  ;                 ;; We don't mention 'i' here at all!
-  ;                 (assert (= (State-x1 final-st) (target-fib n))))))))
-
-  (if (sat? sol)
-      (begin
-        (printf "Synthesis successful!\n")
-        (define finalized-prog (evaluate fibonacci sol))
-        (pretty-print finalized-prog))
-      (printf "Synthesis failed.\n"))
-  (clear-vc!)
-
-
-  (printf "----------------------------------------------\n")
-  (printf " Verifying the correct Fibonacci assertion\n")
-  (printf "----------------------------------------------\n")
-
-  (define fibonacci-corrrect
-    (Loop
-      (Eq (Var 'i) (Var 'n))
-      (Seq
-        (Assign+ 'x1 (Var 'x2))
-        (Seq
-          (Swap 'x1 'x2)
-          (Assign- 'i (Int 1))))
-      (Skip)
-      (Eq (Var 'i) (Int 2)))) ;(bool-expr #:depth 1))) ; Expect: (Eq (Var 'i) (Int 2))))
-  (define (verify-reversibility)
-    (define result
-      (verify (begin
-                  (define st (State n i x1 x2))
-                  (assume (and (> n 2) (= i n) (= x1 1) (= x2 1)))
-                  (exec fibonacci-corrrect st))))
-    (cond
-      [(sat? result)
-      (define n-val (evaluate n result))
-      (define i-val (evaluate i result))
-      (define x1-val (evaluate x1 result))
-      (define x2-val (evaluate x2 result))
-      (printf "Counterexample found:\n")
-      (printf "n: ~a, i: ~a, x1: ~a, x2: ~a\n" n-val i-val x1-val x2-val)]
-      [(unsat? result)
-      (printf "Verification successful!\n")]
-      [else (printf "Unknown result\n")]))
-  (verify-reversibility)
-  (clear-vc!)
+  
+  ; RAN FOR MORE THAN AN HOUR WITHOUT PRODUCING ANYTHING...
+  ; (begin
+  ;   (printf "\n* Synthesizing From Reference Implementation Without Assumptions *\n")
+  ;   (define sol_______
+  ;     (time
+  ;     (synthesize
+  ;     #:forall (list n i x1 x2)
+  ;     #:guarantee (begin
+  ;                   (define st (State n i x1 x2))
+  ;                   (define final-st (exec program st))
+  ;                   (assert (= (State-x1 final-st) (target-fib n)))))))
+  ;   (print_result program sol_______))
+  #|
+  ; When running 15 minutes it still timed out?
+  (begin
+    (printf "\n* Synthesizing From Reference Implementation With Assumptions Bounding #iterations (n > 2 /\\ n <= MAX_ITERATIONS) *\n")
+    (define sol________
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (assume (and (> n 2) (<= n MAX_ITERATIONS)))
+                    (define final-st (exec program st))
+                    (assert (= (State-x1 final-st) (target-fib n)))))))
+    (print_result program sol________))
+  |#
   )
 
 ;;----------------------------------------------
 ;; Root
 ;;----------------------------------------------
-(define run_root #f)
+(define root_time_limit 60) ; i.e. 1 minute
+(define run_root #t)
 (when (or run_all_experiments run_root)
   (printf "----------------------------------------------\n")
   (printf " Synthesizing Root\n")
   (printf "----------------------------------------------\n")
+  ; Program (with choices for which to try to synthesize)
+  (define (program_generator synth1 synth2 synth3)
+    (Seq
+      (Assign+ 'bit (Int 1))
+      (Seq
+        (Loop
+          (if synth1
+            (bool-expr #:depth 1)
+            (Eq (Var 'bit) (Int 1))); What we expect
+          (Skip)
+          (Seq
+            (Assign+ 'z (Div (Var 'bit) (Int 2)))
+            (Seq
+              (Assign- 'bit (Var 'z))
+              (Assign- 'z (Var 'bit))))
+          (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num)))
+        (Seq
+          (Loop
+            (if synth2
+              (bool-expr #:depth 2)
+              (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num))) ; What we expect
+            (Seq
+              (Assign+ 'z (Div (Var 'bit) (Int 2)))
+              (Seq
+                (Assign- 'bit (Var 'z))
+                (Seq
+                  (Assign- 'z (Var 'bit))
+                  (IfFi
+                    (Leq (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit))) (Var 'num))
+                    (Assign+ 'root (Var 'bit))
+                    (Skip)
+                    (if synth3
+                      (bool-expr #:depth 3)
+                      (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))) ; What we expect
+            (Skip)
+            (Eq (Var 'bit) (Int 1)))
+          (Seq
+            (Assign- 'bit (Int 1))
+            (Assign- 'num (Mul (Var 'root) (Var 'root))))))))
+  
   ; Defining state
   (struct State (num root z bit) #:transparent)
   (define (get_ st x)
@@ -486,7 +588,8 @@
       ['bit  (State (State-num st) (State-root st) (State-z st)  v)]))
   (set! get get_)
   (set! set set_)
-  ; Synthesizing
+  
+  ; Defining the grammar
   (define-grammar (bool-expr)
     [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
                       ((compop) (int-expr) (int-expr)))]
@@ -497,90 +600,38 @@
     [compop (choose Eq Neq Lth Gth Leq Geq)]
     [intop  (choose Add Minus Mul Div Mod)])
   
-  ; Fibonacci program
-  ; INLINED ROOT PROGRAM
-  ; num root   z bit
-  ; bit += 1
-  ; from  bit=1     // find exponential ball park
-  ; loop
-  ;       z += bit
-  ;       bit += z
-  ;       z -= bit/2
-  ; until (bit*bit)>num
-  ; from  (bit*bit)>num
-  ; do
-  ;       z += bit/2
-  ;       bit -= z
-  ;       z -= bit
-  ;       if    ((root+bit)*(root+bit))<=num
-  ;       then  root += bit
-  ;       fi    ((root/bit)%2) != 0
-  ; until bit=1
-  ; bit -= 1
-  ; num -= root*root
-
-  ; (struct Loop (from_c do_s loop_s until_c) #:transparent)
-
-  (define root-program ; NEED TO INSERT SOME SYNTHESIS POINTS INSTEAD OF ASSERTIONS
-    (Seq
-      (Assign+ 'bit (Int 1))
-      (Seq
-        (Loop
-          (bool-expr #:depth 1) ; Expect (Eq (Var 'bit) (Int 1))
-          (Skip)
-          (Seq
-            (Assign+ 'z (Div (Var 'bit) (Int 2)))
-            (Seq
-              (Assign- 'bit (Var 'z))
-              (Assign- 'z (Var 'bit))))
-          (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num)))
-        (Seq
-          (Loop
-            ; Expect
-            (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num))
-            ; (bool-expr #:depth 2) ; Also with this one left-out Synthesis failed.
-            (Seq
-              (Assign+ 'z (Div (Var 'bit) (Int 2)))
-              (Seq
-                (Assign- 'bit (Var 'z))
-                (Seq
-                  (Assign- 'z (Var 'bit))
-                  (IfFi
-                    (Leq (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit))) (Var 'num))
-                    (Assign+ 'root (Var 'bit))
-                    (Skip)
-                    ; Expect
-                    (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))
-                    ; (bool-expr #:depth 3))))) ; With this one left-out Synthesis failed.
-            (Skip)
-            (Eq (Var 'bit) (Int 1)))
-          (Seq
-            (Assign- 'bit (Int 1))
-            (Assign- 'num (Mul (Var 'root) (Var 'root))))))))
-
   (define-symbolic num root z bit integer?)
+
+  (define program (program_generator #t #t #t)) ; I should maybe just make this whole thing a function of which of the things we are trying to synthesize for...
+  ; Synthesizing without assumptions
+  (begin
+    (printf "* Synthesizing Without Assumption *\n")
+    (define sol
+      (with-deep-time-limit root_time_limit
+      (time
+      (synthesize
+      #:forall (list num root z bit)
+      #:guarantee (begin
+                    (define st (State num root z bit))
+                    (exec program st))))))
+    (print_result program sol))
   
-  ; NAIVE (Doesn't end up actually running the loop)
-  ; RESULTED IN:  Synthesis failed
-  ; (define sol
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list num root z bit)
-  ;   #:guarantee (begin
-  ;                 (define st (State num root z bit))
-  ;                 (assume (and (>= num 1) (= root 0) (= z 0) (= bit 0))) ; With this it fails
-  ;                 (define st_out  (exec root-program st))
-  ;                 ; (assert (= (get st_out 'num) (floor (sqrt num)))))))) ; even adding this it still fails
-  
-  ; Examples guided
-  ; RESULTED IN: Synthesis failed
-  ; Define a few concrete test cases: (List of (Input-State . Expected-x1))
-  ; 1. Define your concrete test cases
+  ; Synthesizing with assumptions
+  (begin
+    (printf "* Synthesizing With Assumptions (num >= 1 /\\ root = 0 /\\ z = 0 /\\ bit = 0) *\n")
+    (define sol_
+      (with-deep-time-limit root_time_limit
+      (time
+      (synthesize
+      #:forall (list num root z bit)
+      #:guarantee (begin
+                    (define st (State num root z bit))
+                    (assume (and (>= num 1) (= root 0) (= z 0) (= bit 0)))
+                    (exec program st))))))
+    (print_result program sol_))
+  ; Synthesizing from examples
   (define (make-example res)
     (cons (State (* res res) 0 0 0) res))
-  (define examples
-    (list (make-example 1) (make-example 2) (make-example 3) (make-example 4)))
-  ;; 2. Recursive helper to apply assertions across the list
   (define (assert-all-examples ex-list)
     (cond
       [(null? ex-list) (void)] ; Base case: nothing left to assert
@@ -588,115 +639,68 @@
        (let* ([ex (car ex-list)]
               [in-st (car ex)]
               [expected-root (cdr ex)]
-              [out-st (exec root-program in-st)])
+              [out-st (exec program in-st)])
          (assert (= (State-root out-st) expected-root))
          (assert-all-examples (cdr ex-list)))])) ; Tail recursion
-  ;; 3. Run synthesis
-  (define sol
-    (time
-     (synthesize
-      #:forall '() ; No symbolic variables to universally quantify
-      #:guarantee (assert-all-examples examples))))
+  (begin
+    (printf "\n* Synthesizing From 1 Example *\n")
+    (define sol__
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples (list (make-example 2))))))
+    (print_result program sol__))
+  (begin
+    (printf "\n* Synthesizing From 2 Examples *\n")
+    (define sol___
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples (list (make-example 2) (make-example 3))))))
+    (print_result program sol___))
+  (begin
+    (printf "\n* Synthesizing From 3 Examples *\n")
+    (define sol____
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples (list (make-example 2) (make-example 3) (make-example 4))))))
+    (print_result program sol____))
+  (begin
+    (printf "\n* Synthesizing From 4 Examples *\n")
+    (define sol_____
+      (time
+      (synthesize
+        #:forall '() ; No symbolic variables to universally quantify
+        #:guarantee (assert-all-examples (list (make-example 2) (make-example 3) (make-example 4) (make-example 5))))))
+    (print_result program sol_____))
+  ; Synthesizing from reference implementation
+  (begin
+    (printf "\n* Synthesizing From Reference Implementation Without Assumptions *\n")
+    (define sol______
+      (with-deep-time-limit root_time_limit
+      (time
+      (synthesize
+      #:forall (list num root z bit)
+      #:guarantee (begin
+                    (define st (State num root z bit))
+                    ;(assume (and (>= num 1) (= root 0) (= z 0) (= bit 0))) ; With this it fails
+                    (define st_out  (exec program st))
+                    (assert (= (get st_out 'num) (floor (sqrt num)))))))))
+    (print_result program sol______))
   
-  ; I HAVEN'T UPDATED THIS ONE!
-  ; NON-TRIVIALITY/PROGRESS CONSTRAINT
-  ; RESULTED IN: (Eq (Var 'x2) (Var 'x1))
-  ; (define sol
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list n i x1 x2)
-  ;   #:guarantee (begin
-  ;                 (assume (and (> n 3) (= i n) (= x1 1) (= x2 1))) ; n > 3 forces multi-step
-                  
-  ;                 (define st (State n i x1 x2))
-  ;                 ;; Execute just the loop body once to see what the state looks like
-  ;                 (define st-after-one (exec (Loop-do_s fibonacci) st))
-                  
-  ;                 ;; NON-TRIVIALITY: The synthesized guard MUST be false after 1 step
-  ;                 ;; This prevents the solver from using (Geq (Var 'n) (Var 'n))
-  ;                 (assert (not (eval-boolexpr (Loop-until_c fibonacci) st-after-one)))
-
-  ;                 ;; Run the full execution cleanly
-  ;                 (exec fibonacci st)))))
-
-  ; I ALSO HAVEN'T UPDATED THIS ONE...
-  ; SYMBOLIC WITH TARGET IMPLEMETATION 
-  ; RESULTED IN: "call-with-deep-time-limit: out of time"
-  ; (define (target-fib n)
-  ;   (if (<= n 2)
-  ;       1
-  ;       (+ (target-fib (- n 1)) (target-fib (- n 2)))))
-  ; (define sol
-  ;   (with-deep-time-limit 900 ; Run for 15 minutes
-  ;   (time
-  ;   (synthesize
-  ;   #:forall (list n i x1 x2)
-  ;   #:guarantee (begin
-  ;                 (define st (State n i x1 x2))
-  ;                 ;; 1. Bound n so it fits within MAX_ITERATIONS unrolling depth
-  ;                 (assume (and (> n 2) (<= n MAX_ITERATIONS) (= i n) (= x1 1) (= x2 1)))
-                  
-  ;                 ;; 2. Run the program to get the final state
-  ;                 (define final-st (exec fibonacci st))
-                  
-  ;                 ;; 3. ASSERT DATA CORRECTNESS, NOT CONTROL FLOW
-  ;                 ;; We don't mention 'i' here at all!
-  ;                 (assert (= (State-x1 final-st) (target-fib n))))))))
-
-  (if (sat? sol)
-      (begin
-        (printf "Synthesis successful!\n")
-        (define finalized-prog (evaluate root-program sol))
-        (pretty-print finalized-prog))
-      (printf "Synthesis failed.\n"))
-  (clear-vc!)
-
-
   (printf "----------------------------------------------\n")
   (printf " Verifying the correct Root assertions\n")
   (printf "----------------------------------------------\n")
-
-  (define root-correct
-    (Seq
-      (Assign+ 'bit (Int 1))
-      (Seq
-        (Loop
-          (Eq (Var 'bit) (Int 1))
-          (Skip)
-          (Seq
-            (Assign+ 'z (Div (Var 'bit) (Int 2)))
-            (Seq
-              (Assign- 'bit (Var 'z))
-              (Assign- 'z (Var 'bit))))
-          (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num)))
-        (Seq
-          (Loop
-            (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num))
-            (Seq
-              (Assign+ 'z (Div (Var 'bit) (Int 2)))
-              (Seq
-                (Assign- 'bit (Var 'z))
-                (Seq
-                  (Assign- 'z (Var 'bit))
-                  (IfFi
-                    (Leq (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit))) (Var 'num))
-                    (Assign+ 'root (Var 'bit))
-                    (Skip)
-                    (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))
-            (Skip)
-            (Eq (Var 'bit) (Int 1)))
-          (Seq
-            (Assign- 'bit (Int 1))
-            (Assign- 'num (Mul (Var 'root) (Var 'root))))))))
-  
+ 
   (define (verify-reversibility)
     (define result
-      ; (with-deep-time-limit 900 ; Gets Unknown result (in "cpu time: 34 real time: 33535 gc time: 2")
+      (with-deep-time-limit 40 ; Gets Unknown result (in "cpu time: 34 real time: 33535 gc time: 2")
         (time
           (verify (begin
                     (define st (State num root z bit))
                     (assume (and (= bit 0)))
-                    (exec root-correct st))))) ;)
+                    (exec (program_generator #f #f #f) st))))))
     (cond
       [(sat? result)
       (define num-val (evaluate num result))
@@ -709,8 +713,7 @@
       (printf "Verification successful!\n")]
       [else (printf "Unknown result\n")]))
   (verify-reversibility)
-  (clear-vc!)
-  )
+  (clear-vc!))
 
 
 ; ORIGINAL ROOT PROGRAM
