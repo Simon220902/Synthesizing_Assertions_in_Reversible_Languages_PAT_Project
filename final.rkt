@@ -30,8 +30,8 @@
 
 (define (eval-expr e st) ; Will evaluate to an integer
   (match e
-    [(Var x) (get st x)] ; TODO: HOW WILL WE HANDLE VARIABLES (maybe just use Rosette variables?)
-    [(Int v) v] ; NOTE: Expects v t already be int32!
+    [(Var x) (get st x)]
+    [(Int v) v]
     [(Add a b)
      (+ (eval-expr a st)
         (eval-expr b st))]
@@ -102,8 +102,7 @@
     [(Seq s1 s2)
      (let* ([st_ (exec s1 st)])
            (exec s2 st_))]
-    [(Skip)
-     st]
+    [(Skip) st]
     [(Swap x y)
      (let ([temp (get st x)])
           (set (set st x (get st y)) y temp))]
@@ -201,8 +200,79 @@
         (define finalized-prog (evaluate trivial_conditional sol))
         (pretty-print finalized-prog))
       (printf "Synthesis failed.\n"))
-  (clear-vc!)
-  )
+  (clear-vc!))
+
+;;----------------------------------------------
+;; Simple Conditional
+;;----------------------------------------------
+(define run_simple_conditional #t)
+(when (or run_all_experiments run_simple_conditional)
+  (printf "----------------------------------------------\n")
+  (printf " Synthesizing Simple Conditional\n")
+  (printf "----------------------------------------------\n")
+  ; Program
+  ;   // Assume x and y are positive and diff=0
+  ; procedure absolute_difference
+  ;     if x >= y then
+  ;         diff += x
+  ;         diff -= y
+  ;     else
+  ;         diff += y
+  ;         diff -= x
+  ;     fi x > diff
+  (define program
+    (IfFi (Geq (Var 'x) (Var 'y))
+          (Seq
+            (Assign+ 'diff (Var 'x))
+            (Assign- 'diff (Var 'y)))
+          (Seq
+            (Assign+ 'diff (Var 'y))
+            (Assign- 'diff (Var 'x)))
+          (bool-expr #:depth 1))) ; Expect: (Geq (Var 'x) (Var 'y))
+  
+  ; Defining state
+  (struct State (x y diff) #:transparent)
+  (define (get_ st x)
+    (match x
+      ['x    (State-x st)]
+      ['y    (State-y st)]
+      ['diff (State-diff st)]))
+  (define (set_ st x v)
+    (match x
+      ['x    (State  v          (State-y st) (State-diff st))]
+      ['x    (State (State-x st) v           (State-diff st))]
+      ['diff (State (State-x st) (State-y st) v)]))
+  (set! get get_)
+  (set! set set_)
+  ; Defining the grammar 
+  (define-grammar (bool-expr)
+    [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
+                      ((compop) (int-expr) (int-expr)))]
+    [int-expr  (choose (Var 'x) (Var 'y) (Var 'diff)
+                      (Int (?? integer?))
+                      ((intop) (int-expr) (int-expr)))]
+    [boolop (choose And Or)]
+    [compop (choose Eq Neq Lth Gth Leq Geq)]
+    [intop  (choose Add Minus Mul Div Mod)])
+
+  (define-symbolic x y diff integer?)
+  (define (check-prog prog x y diff)
+    (define st (State x y diff))
+    (exec prog st))
+  (define sol
+    (time
+    (synthesize
+    #:forall (list x y diff)
+    #:guarantee (begin
+                  ;(assume (and (> x 0) (> y 0) (= diff 0)))
+                  (check-prog program x y diff)))))
+  (if (sat? sol)
+      (begin
+        (printf "Synthesis successful!\n")
+        (define finalized-prog (evaluate program sol))
+        (pretty-print finalized-prog))
+      (printf "Synthesis failed.\n"))
+  (clear-vc!))
 
 ;;----------------------------------------------
 ;; Fibonacci
@@ -395,7 +465,7 @@
 ;;----------------------------------------------
 ;; Root
 ;;----------------------------------------------
-(define run_root #t)
+(define run_root #f)
 (when (or run_all_experiments run_root)
   (printf "----------------------------------------------\n")
   (printf " Synthesizing Root\n")
@@ -689,165 +759,3 @@
 ; until bit=1
 ; bit -= 1
 ; num -= root*root
-
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Verification Setup
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-; Ensure these are defined in a way the solver understands
-;(define int32? (bitvector 32)) ; NOTE: THERE WERE WAY TOO MANY DISCREPANCIES!!
-#|
-(define-symbolic a b integer?)
-
-;; Initial state 
-;(define st0 (Store (hash 'a a 'b b)))
-(define st0 (State a b))
-
-;; A sample Janus program
-(define my-prog 
-  (Seq (Assign+ 'a (Var 'b))
-  (Seq (Assign- 'b (Var 'a))
-       (Assign+ 'a (Var 'b)))))
-
-(define my-prog2
-  (IfFi (And (Leq (Var 'a) (Var 'b)) (And (Geq (Var 'a) (Int 0)) (Geq (Var 'b) (Int 0))))
-        (Assign- 'a (Var 'b))
-        (Seq (Swap 'a 'b) (Assign- 'a (Var 'b)))
-        (Lth (Var 'a) (Var 'b))))
-
-(define my-prog4
-  (IfFi (Eq (Var 'a) (Var 'b))
-        (Skip)
-        (Skip)
-        (Eq (Var 'a) (Var 'b))))
-
-#|
-(define reversible-prog
-  (IfFi (Gth (Var 'a) (Var 'b))
-        (Assign^ 'a (Var 'b)) ; 'a = a ^ b
-        (Assign^ 'b (Var 'a)) ; 'b = b ^ a
-        (Gth (Var 'a) (Var 'b)))) ;(bool-expr #:depth 10))) ; We want it to find (Gth (Var 'a) (Var 'b))
-(define (janus-view val)
-  (bitvector->natural val))
-|#
-
-
-
-
-(define (verify-reversibility)
-  (define result (verify (exec my-prog4 st0)))
-  
-  (cond
-    [(sat? result)
-     (define a-val (evaluate a result))
-     (define b-val (evaluate b result))
-     (printf "Counterexample found:\n")
-     (printf "a: ~a, b: ~a\n" a-val b-val)]
-    [(unsat? result)
-     (printf "Verification successful!\n")]
-    [else (printf "Unknown result\n")]))
-(verify-reversibility)
-|#
-
-;; Synthesis setup
-
-#|
-(struct Var (x) #:transparent)
-(struct Int (v) #:transparent)
-(struct Add (a b) #:transparent)
-(struct Minus (a b) #:transparent)
-(struct Mul (a b) #:transparent)
-(struct Div (a b) #:transparent)
-(struct Mod (a b) #:transparent)
-(struct And (a b) #:transparent)
-(struct Or (a b) #:transparent)
-(struct Eq (a b) #:transparent)
-(struct Neq (a b) #:transparent)
-(struct Lth (a b) #:transparent)
-(struct Gth (a b) #:transparent)
-(struct Leq (a b) #:transparent)
-(struct Geq (a b) #:transparent)
-|#
-
-
-; (define-grammar (bool-expr)
-;   [bool-expr (choose ((boolop) (bool-expr) (bool-expr))
-;                      ((compop) (int-expr) (int-expr)))]
-;   [int-expr  (choose (Var 'a) (Var 'b)
-;                      (Int (?? integer?))
-;                      ((intop) (int-expr) (int-expr)))]
-;   [boolop (choose And Or)]
-;   [compop (choose Eq Neq Lth Gth Leq Geq)]
-;   [intop  (choose Add Minus Mul Div Mod)])
-
-; (define-grammar (bool-expr)  ; Grammar of int32 expressions over two inputs:
-;   [bool-expr
-;    (choose ((boolop) (bool-expr) (bool-expr))
-;            ((compop) (int-expr) (int-expr)))]
-;   [int-expr ; TODO: Is there a way here to make it so we don't have to put all of these variables manually?
-;    (choose (Var 'a) (Var 'b)
-;            (Int (?? integer?))
-;            ((intop) (int-expr) (int-expr)))]
-;   [boolop
-;    (choose And Or)]
-;   [compop
-;    (choose Eq Neq Lth Gth Leq Geq)]
-;   [intop
-;    (choose Add Minus Mul Div Mod)])
-
-
-#|
-(define reversible-prog
-  (IfFi (Gth (Var 'a) (Var 'b))
-        (Assign^ 'a (Var 'b)) ; 'a = a ^ b
-        (Assign^ 'b (Var 'a)) ; 'b = b ^ a
-        (Gth (Var 'a) (Var 'b)))) ;(bool-expr #:depth 10))) ; We want it to find (Gth (Var 'a) (Var 'b))
-|#
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; State
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-; (struct State (a b) #:transparent)
-
-; (define (get2 st x)
-;   (match x
-;     ['a (State-a st)]
-;     ['b (State-b st)]))
-
-; (define (set2 st x v)
-;   (match x
-;     ['a (State v (State-b st))]
-;     ['b (State (State-a st) v)]))
-
-; (set! get get2)
-; (set! set set2)
-
-; (define my-prog4
-;   (IfFi (Eq (Var 'a) (Var 'b))
-;         (Skip)
-;         (Skip)
-;         ;(Eq (Var 'a) (Var 'b))))
-;         (bool-expr #:depth 1)))
-
-; (define (check-prog prog a b)
-;   (define st1 (State a b))
-;   (exec prog st1))
-
-; (define-symbolic a b integer?)
-
-; (define sol
-;   (time
-;   (synthesize
-;    #:forall (list a b)
-;    #:guarantee (check-prog my-prog4 a b))) ; Fixed the 'v' to 'b'
-;   )
-
-; ;; Evaluate and print the solution
-; (if (sat? sol)
-;     (begin
-;       (printf "Synthesis successful!\n")
-;       ;; Apply the solution (sol) to your original program structure
-;       (define finalized-prog (evaluate my-prog4 sol))
-;       (pretty-print finalized-prog)) ; pretty-print is better for nested structs
-;     (printf "Synthesis failed.\n"))
