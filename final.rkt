@@ -23,7 +23,8 @@
 (struct Mul (a b) #:transparent)
 (struct Div (a b) #:transparent)
 (struct Mod (a b) #:transparent)
-; (struct Xor (a b) #:transparent) ; rosette/safe doesn't have xor for arbitrary precision integers
+; rosette/safe doesn't have xor for arbitrary precision integers
+; (struct Xor (a b) #:transparent)
 (struct And (a b) #:transparent)
 (struct Or (a b) #:transparent)
 (struct Eq (a b) #:transparent)
@@ -50,9 +51,12 @@
      (/ (eval-expr a st)
         (eval-expr b st))]
     [(Mod a b)
-     (modulo
-        (eval-expr a st)
-        (eval-expr b st))]
+     (let* ([val-a (eval-expr a st)]
+            [val-b (eval-expr b st)])
+           (begin
+            ; Without this it seems to synthesize b to be 0, which will result in an error
+            (assert (> val-b 0))
+            (modulo val-a val-b)))]
     [(Eq a b)
      (if (= (eval-expr a st) (eval-expr b st))
           1
@@ -158,8 +162,7 @@
       (printf "Synthesis failed.\n"))
   (clear-vc!))
 
-
-(define run_all_experiments #f)
+(define run_all_experiments #t)
 ;;----------------------------------------------
 ;; Simple Conditional
 ;;----------------------------------------------
@@ -509,59 +512,56 @@
         #:guarantee (assert-all-examples examples__))))
     (print_result program sol______))
   ; Synthesizing from reference implementation
-  ; (define (target-fib n)
-  ;   (if (<= n 2)
-  ;       1
-  ;       (+ (target-fib (- n 1)) (target-fib (- n 2)))))
-  ; I tried running both of these for 30 minutes without them finishing
-  ; I have therefore outcommented them to make the experiments feasible to run.
-  ; (begin
-  ;   (printf "\n* Synthesizing From Reference Implementation Without Assumptions *\n")
-  ;   (define sol_______
-  ;     (with-handlers ([exn:fail?
-  ;       (lambda (e)
-  ;         (printf "Verification timed out or failed: ~a\n"
-  ;                 (exn-message e))
-  ;         'timeout)])
-  ;     (with-deep-time-limit (* 60 30) ; Run for 30 minutes
-  ;     (time
-  ;     (synthesize
-  ;     #:forall (list n i x1 x2)
-  ;     #:guarantee (begin
-  ;                   (define st (State n i x1 x2))
-  ;                   (define final-st (exec program st))
-  ;                   (assert (= (State-x2 final-st) (target-fib n)))))))))
-  ;   (print_result program sol_______))
-  ; (begin
-  ;   (printf "\n* Synthesizing From Reference Implementation With Assumptions")
-  ;   (printf "\n  Bounding #iterations (n > 2 /\\ n <= MAX_ITERATIONS) *\n")
-  ;   (define sol________
-  ;     (with-handlers ([exn:fail?
-  ;       (lambda (e)
-  ;         (printf "Verification timed out or failed: ~a\n"
-  ;                 (exn-message e))
-  ;         'timeout)])
-  ;     (with-deep-time-limit (* 60 30) ; Run for 30 minutes
-  ;     (time
-  ;     (synthesize
-  ;     #:forall (list n i x1 x2)
-  ;     #:guarantee (begin
-  ;                   (define st (State n i x1 x2))
-  ;                   (assume (and (> n 2) (<= n MAX_ITERATIONS)))
-  ;                   (define final-st (exec program st))
-  ;                   (assert (= (State-x2 final-st) (target-fib n)))))))))
-  ;   (print_result program sol________))
-  )
+  (define (target-fib n)
+    (if (<= n 2)
+        1
+        (+ (target-fib (- n 1)) (target-fib (- n 2)))))
+  (begin
+    (printf "\n* Synthesizing From Reference Implementation Without Assumptions *\n")
+    (define sol_______
+      (with-handlers ([exn:fail?
+        (lambda (e)
+          (printf "Verification timed out or failed: ~a\n"
+                  (exn-message e))
+          'timeout)])
+      (with-deep-time-limit (* 60 30) ; Run for 30 minutes
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (define final-st (exec program st))
+                    (assert (= (State-x2 final-st) (target-fib n)))))))))
+    (print_result program sol_______))
+  (begin
+    (printf "\n* Synthesizing From Reference Implementation With Assumptions")
+    (printf "\n  Bounding #iterations (n > 2 /\\ n <= MAX_ITERATIONS) *\n")
+    (define sol________
+      (with-handlers ([exn:fail?
+        (lambda (e)
+          (printf "Verification timed out or failed: ~a\n"
+                  (exn-message e))
+          'timeout)])
+      (with-deep-time-limit (* 60 30) ; Run for 30 minutes
+      (time
+      (synthesize
+      #:forall (list n i x1 x2)
+      #:guarantee (begin
+                    (define st (State n i x1 x2))
+                    (assume (and (> n 2) (<= n MAX_ITERATIONS)))
+                    (define final-st (exec program st))
+                    (assert (= (State-x2 final-st) (target-fib n)))))))))
+    (print_result program sol________)))
 
 ;;----------------------------------------------
 ;; Square Root
 ;;----------------------------------------------
-(define run_root #t)
+(define run_root #f)
 (when (or run_all_experiments run_root)
   (printf "----------------------------------------------\n")
   (printf " Synthesizing Square Root\n")
   (printf "----------------------------------------------\n")
-  ; Program (with choices for which to try to synthesize)
+  ; Program (with choices for which assertion to try to synthesize)
   (define (program_generator synth1 synth2 synth3)
     (Seq
       (Assign+ 'bit (Int 1))
@@ -572,10 +572,10 @@
             (Eq (Var 'bit) (Int 1))); What we expect
           (Skip)
           (Seq
-            (Assign+ 'z (Div (Var 'bit) (Int 2)))
+            (Assign+ 'z (Var 'bit))
             (Seq
-              (Assign- 'bit (Var 'z))
-              (Assign- 'z (Var 'bit))))
+              (Assign+ 'bit (Var 'z))
+              (Assign- 'z (Div (Var 'bit) (Int 2)))))
           (Gth (Mul (Var 'bit) (Var 'bit)) (Var 'num)))
         (Seq
           (Loop
@@ -589,18 +589,20 @@
                 (Seq
                   (Assign- 'z (Var 'bit))
                   (IfFi
-                    (Leq (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit))) (Var 'num))
+                    (Leq
+                     (Mul (Add (Var 'root) (Var 'bit)) (Add (Var 'root) (Var 'bit)))
+                     (Var 'num))
                     (Assign+ 'root (Var 'bit))
                     (Skip)
                     (if synth3
                       (bool-expr #:depth 3)
-                      (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0))))))) ; What we expect
+                      ; What we expect
+                      (Neq (Mod (Div (Var 'root) (Var 'bit)) (Int 2)) (Int 0)))))))
             (Skip)
             (Eq (Var 'bit) (Int 1)))
           (Seq
             (Assign- 'bit (Int 1))
             (Assign- 'num (Mul (Var 'root) (Var 'root))))))))
-  
   ; Defining state
   (struct State (num root z bit) #:transparent)
   (define (get_ st x)
@@ -631,32 +633,38 @@
   
   (define-symbolic num root z bit integer?)
 
-  (define (try_synthesizing root_time_limit program)
+  (define (try_synthesizing assumptions_time_limit
+                            examples_time_limit
+                            reference_time_limit
+                            program)
     ; Synthesizing without assumptions
     ; This resulted in the following error:
     ; expected a procedure that can be applied to arguments given: (unknown)
     ; I have not been able to track down what the cause of this is.
-    ; (begin
-    ;   (printf "* Synthesizing Without Assumption *\n")
-    ;   (define sol
-    ;     (time
-    ;     (synthesize
-    ;     #:forall (list num root z bit)
-    ;     #:guarantee (begin
-    ;                   (define st (State num root z bit))
-    ;                   (exec program st)))))
-    ;   (print_result program sol))
+    #|
+    (begin
+      (printf "* Synthesizing Without Assumption *\n")
+      (define sol
+        (time
+        (synthesize
+        #:forall (list num root z bit)
+        #:guarantee (begin
+                      (define st (State num root z bit))
+                      (exec program st)))))
+      (print_result program sol))
+    |#
     
     ; Synthesizing with assumptions
     (begin
-      (printf "\n* Synthesizing With Assumptions (num >= 1 /\\ root = 0 /\\ z = 0 /\\ bit = 0) *\n")
+      (printf "\n* Synthesizing With Assumptions ")
+      (printf "(num >= 1 /\\ root = 0 /\\ z = 0 /\\ bit = 0) *\n")
       (define sol_
         (with-handlers ([exn:fail?
           (lambda (e)
             (printf "Verification timed out or failed: ~a\n"
                     (exn-message e))
             'timeout)])
-        (with-deep-time-limit root_time_limit
+        (with-deep-time-limit assumptions_time_limit
         (time
         (synthesize
         #:forall (list num root z bit)
@@ -681,50 +689,92 @@
     (begin
       (printf "\n* Synthesizing From 1 Example *\n")
       (define sol__
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit examples_time_limit
         (time
         (synthesize
           #:forall '() ; No symbolic variables to universally quantify
-          #:guarantee (assert-all-examples (list (make-example 2))))))
+          #:guarantee (assert-all-examples (list (make-example 2))))))))
       (print_result program sol__))
     (begin
       (printf "\n* Synthesizing From 2 Examples *\n")
       (define sol___
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit examples_time_limit
         (time
         (synthesize
           #:forall '() ; No symbolic variables to universally quantify
-          #:guarantee (assert-all-examples (list (make-example 2) (make-example 3))))))
+          #:guarantee (assert-all-examples (list (make-example 2)
+                                                 (make-example 3))))))))
       (print_result program sol___))
     (begin
       (printf "\n* Synthesizing From 3 Examples *\n")
       (define sol____
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit examples_time_limit
         (time
         (synthesize
           #:forall '() ; No symbolic variables to universally quantify
-          #:guarantee (assert-all-examples (list (make-example 2) (make-example 3) (make-example 4))))))
+          #:guarantee (assert-all-examples (list (make-example 2)
+                                                 (make-example 3)
+                                                 (make-example 4))))))))
       (print_result program sol____))
     (begin
       (printf "\n* Synthesizing From 4 Examples *\n")
       (define sol_____
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit examples_time_limit
         (time
         (synthesize
           #:forall '() ; No symbolic variables to universally quantify
-          #:guarantee (assert-all-examples (list (make-example 2) (make-example 3) (make-example 4) (make-example 5))))))
+          #:guarantee (assert-all-examples (list (make-example 2)
+                                                 (make-example 3)
+                                                 (make-example 4)
+                                                 (make-example 5))))))))
       (print_result program sol_____))
     ; Synthesizing from reference implementation
     (begin
       (printf "\n* Synthesizing From Reference Implementation Without Assumptions *\n")
       (define sol______
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit reference_time_limit
         (time
         (synthesize
         #:forall (list num root z bit)
         #:guarantee (begin
                       (define st (State num root z bit))
                       (define st_out  (exec program st))
-                      (assert (= (get st_out 'num) (floor (sqrt num))))))))
+                      (assert (= (get st_out 'num) (floor (sqrt num))))))))))
       (print_result program sol______))
     (begin
       (printf "\n* Synthesizing From Reference Implementation With Assumptions *\n")
       (define sol_______
+        (with-handlers ([exn:fail?
+          (lambda (e)
+            (printf "Verification timed out or failed: ~a\n"
+                    (exn-message e))
+            'timeout)])
+        (with-deep-time-limit reference_time_limit
         (time
         (synthesize
         #:forall (list num root z bit)
@@ -732,41 +782,16 @@
                       (define st (State num root z bit))
                       (assume (and (>= num 1) (= root 0) (= z 0) (= bit 0)))
                       (define st_out  (exec program st))
-                      (assert (= (get st_out 'num) (floor (sqrt num))))))))
+                      (assert (= (get st_out 'num) (floor (sqrt num))))))))))
       (print_result program sol_______)))
-  ; The time-limit here is based on experience from running it where all of them
-  ; returned before hitting that time-limit 
-  ; (printf "|| Synthesizing Only First Loop Assertion ||\n")
-  ; (try_synthesizing 60 (program_generator #t #f #f))
-  ; (printf "|| Synthesizing Only Second Loop Assertion ||\n")
-  ; (try_synthesizing 60 (program_generator #f #t #f))
-  ; (printf "|| Synthesizing Only Conditional Assertion ||\n")
-  ; (try_synthesizing 60 (program_generator #f #f #t))
-  ; We give a time-limit of 30 minutes
+  ; The smaller time-limits are based on experience from running it and
+  ; the larger time-limis are things that we expect to not be able to synthesize
+  ; within "reasonable" time.
+  (printf "|| Synthesizing Only First Loop Assertion ||\n")
+  (try_synthesizing (* 60 15) 60 10 (program_generator #t #f #f))
+  (printf "|| Synthesizing Only Second Loop Assertion ||\n")
+  (try_synthesizing (* 60 15) 30 10 (program_generator #f #t #f))
+  (printf "|| Synthesizing Only Conditional Assertion ||\n")
+  (try_synthesizing (* 60 15) (* 60 15) (* 60 15) (program_generator #f #f #t))
   (printf "|| Synthesizing All 3 Assertions ||\n")
-  (try_synthesizing (* 60 30) (program_generator #t #t #t))
-  
-  (printf "----------------------------------------------\n")
-  (printf " Verifying the correct Root assertions\n")
-  (printf "----------------------------------------------\n")
- 
-  (define (verify-reversibility)
-    (define result
-      (time
-        (verify (begin
-                  (define st (State num root z bit))
-                  (assume (and (= bit 0)))
-                  (exec (program_generator #f #f #f) st)))))
-    (cond
-      [(sat? result)
-      (define num-val (evaluate num result))
-      (define root-val (evaluate root result))
-      (define z-val (evaluate z result))
-      (define bit-val (evaluate bit result))
-      (printf "Counterexample found:\n")
-      (printf "num: ~a, root: ~a, z: ~a, bit: ~a\n" num-val root-val z-val bit-val)]
-      [(unsat? result)
-      (printf "Verification successful!\n")]
-      [else (printf "Unknown result\n")]))
-  (verify-reversibility)
-  (clear-vc!))
+  (try_synthesizing (* 60 15) (* 60 15) (* 60 15) (program_generator #t #t #t)))
