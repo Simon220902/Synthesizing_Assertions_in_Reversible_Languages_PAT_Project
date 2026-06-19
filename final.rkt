@@ -116,9 +116,9 @@
     [(Swap x y)
      (let ([temp (get st x)])
           (set (set st x (get st y)) y temp))]
-    [(Assign+ x e) ; TODO: Check e doesn't include x?
+    [(Assign+ x e)
      (set st x (+ (get st x) (eval-expr e st)))]
-    [(Assign- x e) ; TODO: Check e doesn't include x?
+    [(Assign- x e)
      (set st x (- (get st x) (eval-expr e st)))]
     [(IfFi c1 s1 s2 c2)
      (let* ([c1_val (eval-boolexpr c1 st)]
