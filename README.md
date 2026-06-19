@@ -1,2 +1,0 @@
-# Synthesizing_Assertions_in_Reversible_Languages_PAT_Project
-
